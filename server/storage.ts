@@ -6,6 +6,7 @@ import {
   habits, type Habit, type InsertHabit,
   habitLogs, type HabitLog, type InsertHabitLog,
   whiteboardItems, type WhiteboardItem, type InsertWhiteboardItem,
+  whiteboardStrokes, type WhiteboardStroke, type InsertWhiteboardStroke,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, asc } from "drizzle-orm";
@@ -54,6 +55,13 @@ export interface IStorage {
   createWhiteboardItem(item: InsertWhiteboardItem): Promise<WhiteboardItem>;
   updateWhiteboardItem(id: string, item: Partial<InsertWhiteboardItem>): Promise<WhiteboardItem | undefined>;
   deleteWhiteboardItem(id: string): Promise<boolean>;
+
+  getAllWhiteboardStrokes(): Promise<WhiteboardStroke[]>;
+  getWhiteboardStroke(id: string): Promise<WhiteboardStroke | undefined>;
+  createWhiteboardStroke(stroke: InsertWhiteboardStroke): Promise<WhiteboardStroke>;
+  createWhiteboardStrokes(strokes: InsertWhiteboardStroke[]): Promise<WhiteboardStroke[]>;
+  deleteWhiteboardStroke(id: string): Promise<boolean>;
+  deleteAllWhiteboardStrokes(): Promise<boolean>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -233,6 +241,35 @@ export class DatabaseStorage implements IStorage {
   async deleteWhiteboardItem(id: string): Promise<boolean> {
     const result = await db.delete(whiteboardItems).where(eq(whiteboardItems.id, id));
     return (result.rowCount ?? 0) > 0;
+  }
+
+  async getAllWhiteboardStrokes(): Promise<WhiteboardStroke[]> {
+    return db.select().from(whiteboardStrokes).orderBy(asc(whiteboardStrokes.zIndex));
+  }
+
+  async getWhiteboardStroke(id: string): Promise<WhiteboardStroke | undefined> {
+    const [stroke] = await db.select().from(whiteboardStrokes).where(eq(whiteboardStrokes.id, id));
+    return stroke || undefined;
+  }
+
+  async createWhiteboardStroke(insertStroke: InsertWhiteboardStroke): Promise<WhiteboardStroke> {
+    const [stroke] = await db.insert(whiteboardStrokes).values(insertStroke).returning();
+    return stroke;
+  }
+
+  async createWhiteboardStrokes(insertStrokes: InsertWhiteboardStroke[]): Promise<WhiteboardStroke[]> {
+    if (insertStrokes.length === 0) return [];
+    return db.insert(whiteboardStrokes).values(insertStrokes).returning();
+  }
+
+  async deleteWhiteboardStroke(id: string): Promise<boolean> {
+    const result = await db.delete(whiteboardStrokes).where(eq(whiteboardStrokes.id, id));
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async deleteAllWhiteboardStrokes(): Promise<boolean> {
+    await db.delete(whiteboardStrokes);
+    return true;
   }
 }
 

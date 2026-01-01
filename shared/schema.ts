@@ -181,6 +181,27 @@ export const insertWhiteboardItemSchema = createInsertSchema(whiteboardItems).om
 export type InsertWhiteboardItem = z.infer<typeof insertWhiteboardItemSchema>;
 export type WhiteboardItem = typeof whiteboardItems.$inferSelect;
 
+// Whiteboard Strokes - for freehand drawing
+export type StrokeTool = "pen" | "highlighter" | "eraser";
+
+export const whiteboardStrokes = pgTable("whiteboard_strokes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  visionId: varchar("vision_id"),
+  tool: text("tool").notNull().default("pen"),
+  points: text("points").notNull(),
+  colorHex: text("color_hex").notNull().default("#000000"),
+  strokeWidth: integer("stroke_width").notNull().default(3),
+  opacity: integer("opacity").notNull().default(100),
+  zIndex: integer("z_index").notNull().default(0),
+});
+
+export const insertWhiteboardStrokeSchema = createInsertSchema(whiteboardStrokes).omit({
+  id: true,
+});
+
+export type InsertWhiteboardStroke = z.infer<typeof insertWhiteboardStrokeSchema>;
+export type WhiteboardStroke = typeof whiteboardStrokes.$inferSelect;
+
 // Helper types for frontend
 export interface VisionWithGoals extends LifeVision {
   goals: GoalWithTasks[];

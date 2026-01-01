@@ -8,6 +8,7 @@ import {
   insertHabitSchema,
   insertHabitLogSchema,
   insertWhiteboardItemSchema,
+  insertWhiteboardStrokeSchema,
 } from "@shared/schema";
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
 
@@ -383,6 +384,63 @@ export async function registerRoutes(
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to delete whiteboard item" });
+    }
+  });
+
+  // ============ Whiteboard Strokes ============
+  app.get("/api/whiteboard-strokes", async (_req, res) => {
+    try {
+      const strokes = await storage.getAllWhiteboardStrokes();
+      res.json(strokes);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch whiteboard strokes" });
+    }
+  });
+
+  app.post("/api/whiteboard-strokes", async (req, res) => {
+    try {
+      const parsed = insertWhiteboardStrokeSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid stroke data", details: parsed.error });
+      }
+      const stroke = await storage.createWhiteboardStroke(parsed.data);
+      res.status(201).json(stroke);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create whiteboard stroke" });
+    }
+  });
+
+  app.post("/api/whiteboard-strokes/batch", async (req, res) => {
+    try {
+      const { strokes } = req.body;
+      if (!Array.isArray(strokes)) {
+        return res.status(400).json({ error: "strokes must be an array" });
+      }
+      const created = await storage.createWhiteboardStrokes(strokes);
+      res.status(201).json(created);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create whiteboard strokes" });
+    }
+  });
+
+  app.delete("/api/whiteboard-strokes/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteWhiteboardStroke(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: "Whiteboard stroke not found" });
+      }
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete whiteboard stroke" });
+    }
+  });
+
+  app.delete("/api/whiteboard-strokes", async (_req, res) => {
+    try {
+      await storage.deleteAllWhiteboardStrokes();
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to clear whiteboard strokes" });
     }
   });
 
