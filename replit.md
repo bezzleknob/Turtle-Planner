@@ -1,6 +1,6 @@
-# Life Vision & Goals Manager
+# Turtle Planner
 
-A comprehensive life vision, goals, tasks, and habits management application with visual customization and multiple viewing modes.
+A comprehensive life vision, goals, tasks, and habits management application with visual customization and multiple viewing modes. Slow and steady wins the race!
 
 ## Overview
 

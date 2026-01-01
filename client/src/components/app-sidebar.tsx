@@ -18,7 +18,7 @@ import {
   Repeat, 
   Calendar, 
   BarChart3,
-  Sparkles 
+  Turtle 
 } from "lucide-react";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -71,11 +71,11 @@ export function AppSidebar() {
         <Link href="/">
           <div className="flex items-center gap-2 hover-elevate active-elevate-2 rounded-md p-2 -m-2 cursor-pointer">
             <div className="w-9 h-9 rounded-md bg-primary flex items-center justify-center">
-              <Sparkles className="w-5 h-5 text-primary-foreground" />
+              <Turtle className="w-5 h-5 text-primary-foreground" />
             </div>
             <div>
-              <h1 className="text-lg font-semibold">Vision Board</h1>
-              <p className="text-xs text-muted-foreground">Build your future</p>
+              <h1 className="text-lg font-semibold">Turtle Planner</h1>
+              <p className="text-xs text-muted-foreground">Slow and steady wins</p>
             </div>
           </div>
         </Link>
