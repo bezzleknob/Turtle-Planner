@@ -1,6 +1,6 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Plus, MoreHorizontal, Calendar, Target, Pencil, Trash2, Type, Image as ImageIcon, FileText, X, Upload, GripVertical, Layers, LayoutGrid } from "lucide-react";
+import { Plus, MoreHorizontal, Calendar, Target, Pencil, Trash2, Type, Image as ImageIcon, FileText, X, Upload, GripVertical, Layers, LayoutGrid, Eraser, PenTool, Palette, Undo2, MousePointer } from "lucide-react";
 import { format, differenceInDays } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -8,6 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Slider } from "@/components/ui/slider";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,7 +17,29 @@ import { DynamicIcon } from "@/components/icon-picker";
 import { VisionForm } from "@/components/vision-form";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import type { LifeVision, Goal, WhiteboardItem } from "@shared/schema";
+import type { LifeVision, Goal, WhiteboardItem, WhiteboardStroke } from "@shared/schema";
+
+const DRAWING_COLORS = [
+  "#000000", "#374151", "#6B7280", 
+  "#EF4444", "#F97316", "#EAB308",
+  "#22C55E", "#14B8A6", "#3B82F6",
+  "#8B5CF6", "#EC4899", "#F43F5E",
+];
+
+type DrawingTool = "select" | "pen" | "highlighter" | "eraser";
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface ActiveStroke {
+  tool: DrawingTool;
+  points: Point[];
+  colorHex: string;
+  strokeWidth: number;
+  opacity: number;
+}
 
 function VisionCards() {
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -196,6 +220,7 @@ function VisionCards() {
 function Whiteboard() {
   const { toast } = useToast();
   const canvasRef = useRef<HTMLDivElement>(null);
+  const drawingCanvasRef = useRef<HTMLCanvasElement>(null);
   const [selectedItem, setSelectedItem] = useState<string | null>(null);
   const [dragging, setDragging] = useState<{ id: string; offsetX: number; offsetY: number } | null>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
@@ -204,8 +229,18 @@ function Whiteboard() {
   const [localPositions, setLocalPositions] = useState<Record<string, { x: number; y: number }>>({});
   const [localSizes, setLocalSizes] = useState<Record<string, { width: number; height: number }>>({});
 
+  const [currentTool, setCurrentTool] = useState<DrawingTool>("select");
+  const [strokeColor, setStrokeColor] = useState("#000000");
+  const [strokeWidth, setStrokeWidth] = useState(3);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [activeStroke, setActiveStroke] = useState<ActiveStroke | null>(null);
+
   const { data: items = [], isLoading } = useQuery<WhiteboardItem[]>({
     queryKey: ["/api/whiteboard-items"],
+  });
+
+  const { data: strokes = [] } = useQuery<WhiteboardStroke[]>({
+    queryKey: ["/api/whiteboard-strokes"],
   });
 
   const createMutation = useMutation({
@@ -238,6 +273,88 @@ function Whiteboard() {
       setSelectedItem(null);
     },
   });
+
+  const createStrokeMutation = useMutation({
+    mutationFn: async (data: { tool: string; points: string; colorHex: string; strokeWidth: number; opacity: number }) => {
+      return apiRequest("POST", "/api/whiteboard-strokes", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/whiteboard-strokes"] });
+    },
+  });
+
+  const deleteStrokeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return apiRequest("DELETE", `/api/whiteboard-strokes/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/whiteboard-strokes"] });
+    },
+  });
+
+  const clearAllStrokesMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest("DELETE", "/api/whiteboard-strokes");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/whiteboard-strokes"] });
+    },
+  });
+
+  const drawStroke = useCallback((ctx: CanvasRenderingContext2D, points: Point[], color: string, width: number, opacity: number, isEraser: boolean = false) => {
+    if (points.length < 2) return;
+    
+    ctx.save();
+    
+    if (isEraser) {
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "rgba(0,0,0,1)";
+    } else {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = opacity / 100;
+      ctx.strokeStyle = color;
+    }
+    
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    
+    for (let i = 1; i < points.length; i++) {
+      ctx.lineTo(points[i].x, points[i].y);
+    }
+    
+    ctx.stroke();
+    ctx.restore();
+  }, []);
+
+  useEffect(() => {
+    const canvas = drawingCanvasRef.current;
+    if (!canvas) return;
+    
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    strokes.forEach((stroke) => {
+      try {
+        const points = JSON.parse(stroke.points) as Point[];
+        const isEraser = stroke.tool === "eraser";
+        drawStroke(ctx, points, stroke.colorHex, stroke.strokeWidth, stroke.opacity, isEraser);
+      } catch {
+        // Ignore invalid stroke data
+      }
+    });
+
+    if (activeStroke && activeStroke.points.length > 1) {
+      const isEraser = activeStroke.tool === "eraser";
+      drawStroke(ctx, activeStroke.points, activeStroke.colorHex, activeStroke.strokeWidth, activeStroke.opacity, isEraser);
+    }
+  }, [strokes, activeStroke, drawStroke]);
 
   const handleAddText = () => {
     createMutation.mutate({
@@ -348,9 +465,77 @@ function Whiteboard() {
   };
 
   const handleCanvasClick = () => {
-    setSelectedItem(null);
-    setEditingText(null);
+    if (currentTool === "select") {
+      setSelectedItem(null);
+      setEditingText(null);
+    }
   };
+
+  const getCanvasPoint = useCallback((e: React.MouseEvent | MouseEvent): Point | null => {
+    const canvas = drawingCanvasRef.current;
+    const container = canvasRef.current;
+    if (!canvas || !container) return null;
+    
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left + container.scrollLeft,
+      y: e.clientY - rect.top + container.scrollTop,
+    };
+  }, []);
+
+  const handleDrawingStart = useCallback((e: React.MouseEvent) => {
+    if (currentTool === "select") return;
+    
+    const point = getCanvasPoint(e);
+    if (!point) return;
+
+    setIsDrawing(true);
+    
+    const opacity = currentTool === "highlighter" ? 40 : 100;
+    const width = currentTool === "highlighter" ? strokeWidth * 3 : strokeWidth;
+    
+    setActiveStroke({
+      tool: currentTool,
+      points: [point],
+      colorHex: currentTool === "eraser" ? "#FFFFFF" : strokeColor,
+      strokeWidth: width,
+      opacity,
+    });
+  }, [currentTool, strokeColor, strokeWidth, getCanvasPoint]);
+
+  const handleDrawingMove = useCallback((e: React.MouseEvent) => {
+    if (!isDrawing || !activeStroke) return;
+    
+    const point = getCanvasPoint(e);
+    if (!point) return;
+
+    setActiveStroke(prev => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        points: [...prev.points, point],
+      };
+    });
+  }, [isDrawing, activeStroke, getCanvasPoint]);
+
+  const handleDrawingEnd = useCallback(() => {
+    if (!isDrawing || !activeStroke || activeStroke.points.length < 2) {
+      setIsDrawing(false);
+      setActiveStroke(null);
+      return;
+    }
+
+    createStrokeMutation.mutate({
+      tool: activeStroke.tool,
+      points: JSON.stringify(activeStroke.points),
+      colorHex: activeStroke.colorHex,
+      strokeWidth: activeStroke.strokeWidth,
+      opacity: activeStroke.opacity,
+    });
+
+    setIsDrawing(false);
+    setActiveStroke(null);
+  }, [isDrawing, activeStroke, createStrokeMutation]);
 
   const handleResize = (id: string, direction: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -407,20 +592,119 @@ function Whiteboard() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between gap-4 p-4 border-b bg-background">
+      <div className="flex items-center justify-between gap-4 p-4 border-b bg-background flex-wrap">
         <div>
           <h2 className="text-xl font-semibold">Mind's Eye Canvas</h2>
-          <p className="text-sm text-muted-foreground">Visualize your ideal life with images and inspiration</p>
+          <p className="text-sm text-muted-foreground">Visualize your ideal life with drawings and images</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1 border rounded-lg p-1">
+            <Button
+              variant={currentTool === "select" ? "secondary" : "ghost"}
+              size="icon"
+              onClick={() => setCurrentTool("select")}
+              data-testid="button-tool-select"
+              title="Select & Move"
+            >
+              <MousePointer className="w-4 h-4" />
+            </Button>
+            <Button
+              variant={currentTool === "pen" ? "secondary" : "ghost"}
+              size="icon"
+              onClick={() => setCurrentTool("pen")}
+              data-testid="button-tool-pen"
+              title="Pen"
+            >
+              <PenTool className="w-4 h-4" />
+            </Button>
+            <Button
+              variant={currentTool === "highlighter" ? "secondary" : "ghost"}
+              size="icon"
+              onClick={() => setCurrentTool("highlighter")}
+              data-testid="button-tool-highlighter"
+              title="Highlighter"
+            >
+              <Pencil className="w-4 h-4" />
+            </Button>
+            <Button
+              variant={currentTool === "eraser" ? "secondary" : "ghost"}
+              size="icon"
+              onClick={() => setCurrentTool("eraser")}
+              data-testid="button-tool-eraser"
+              title="Eraser"
+            >
+              <Eraser className="w-4 h-4" />
+            </Button>
+          </div>
+
+          {currentTool !== "select" && currentTool !== "eraser" && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="icon" data-testid="button-color-picker">
+                  <div className="w-5 h-5 rounded-full border" style={{ backgroundColor: strokeColor }} />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-3" align="end">
+                <div className="grid grid-cols-4 gap-2">
+                  {DRAWING_COLORS.map((color) => (
+                    <button
+                      key={color}
+                      className={`w-8 h-8 rounded-full border-2 ${strokeColor === color ? "border-primary" : "border-transparent"}`}
+                      style={{ backgroundColor: color }}
+                      onClick={() => setStrokeColor(color)}
+                      data-testid={`color-${color}`}
+                    />
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+
+          {currentTool !== "select" && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" data-testid="button-stroke-width">
+                  {strokeWidth}px
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-48 p-3" align="end">
+                <div className="space-y-2">
+                  <div className="text-sm font-medium">Stroke Width</div>
+                  <Slider
+                    value={[strokeWidth]}
+                    onValueChange={(v) => setStrokeWidth(v[0])}
+                    min={1}
+                    max={20}
+                    step={1}
+                  />
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+
+          <div className="w-px h-6 bg-border" />
+
           <Button variant="outline" size="sm" onClick={handleAddText} data-testid="button-add-text">
             <Type className="w-4 h-4 mr-2" />
-            Add Text
+            Text
           </Button>
           <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} data-testid="button-add-image">
             <ImageIcon className="w-4 h-4 mr-2" />
-            Add Image
+            Image
           </Button>
+          
+          {strokes.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => clearAllStrokesMutation.mutate()}
+              data-testid="button-clear-drawing"
+              title="Clear all drawings"
+            >
+              <Trash2 className="w-4 h-4" />
+            </Button>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
@@ -438,10 +722,31 @@ function Whiteboard() {
       <div
         ref={canvasRef}
         className="flex-1 relative overflow-auto bg-muted/30"
-        style={{ minHeight: "600px" }}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        style={{ 
+          minHeight: "600px",
+          cursor: currentTool === "select" ? "default" : currentTool === "eraser" ? "crosshair" : "crosshair",
+        }}
+        onMouseMove={(e) => {
+          if (currentTool !== "select") {
+            handleDrawingMove(e);
+          } else {
+            handleMouseMove(e);
+          }
+        }}
+        onMouseUp={() => {
+          if (currentTool !== "select") {
+            handleDrawingEnd();
+          } else {
+            handleMouseUp();
+          }
+        }}
+        onMouseLeave={() => {
+          if (currentTool !== "select") {
+            handleDrawingEnd();
+          } else {
+            handleMouseUp();
+          }
+        }}
         onClick={handleCanvasClick}
       >
         <div className="relative" style={{ width: "2000px", height: "1500px" }}>
@@ -452,23 +757,39 @@ function Whiteboard() {
               backgroundSize: "20px 20px",
             }}
           />
+          
+          <canvas
+            ref={drawingCanvasRef}
+            width={2000}
+            height={1500}
+            className="absolute inset-0"
+            style={{ 
+              pointerEvents: currentTool === "select" ? "none" : "auto",
+              zIndex: 10,
+            }}
+            onMouseDown={handleDrawingStart}
+          />
 
-          {items.length === 0 && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          {items.length === 0 && strokes.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none" style={{ zIndex: 5 }}>
               <Card className="p-8 text-center max-w-md pointer-events-auto">
                 <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-primary/10 flex items-center justify-center">
-                  <ImageIcon className="w-8 h-8 text-primary" />
+                  <PenTool className="w-8 h-8 text-primary" />
                 </div>
                 <h3 className="text-lg font-semibold mb-2">Your Vision Board is Empty</h3>
                 <p className="text-muted-foreground mb-4">
-                  Start building your dream life by adding images, text, and inspiration that represents your goals.
+                  Draw, sketch, add images and text to visualize your dream life. Use the pen tool to start drawing!
                 </p>
-                <div className="flex gap-2 justify-center">
+                <div className="flex gap-2 justify-center flex-wrap">
+                  <Button onClick={() => setCurrentTool("pen")} variant="default" size="sm">
+                    <PenTool className="w-4 h-4 mr-2" />
+                    Start Drawing
+                  </Button>
                   <Button onClick={handleAddText} variant="outline" size="sm">
                     <Type className="w-4 h-4 mr-2" />
                     Add Text
                   </Button>
-                  <Button onClick={() => fileInputRef.current?.click()} size="sm">
+                  <Button onClick={() => fileInputRef.current?.click()} variant="outline" size="sm">
                     <Upload className="w-4 h-4 mr-2" />
                     Upload Image
                   </Button>
