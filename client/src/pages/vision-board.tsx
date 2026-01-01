@@ -200,6 +200,9 @@ function Whiteboard() {
   const [dragging, setDragging] = useState<{ id: string; offsetX: number; offsetY: number } | null>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  
+  const [localPositions, setLocalPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const [localSizes, setLocalSizes] = useState<Record<string, { width: number; height: number }>>({});
 
   const { data: items = [], isLoading } = useQuery<WhiteboardItem[]>({
     queryKey: ["/api/whiteboard-items"],
@@ -308,19 +311,31 @@ function Whiteboard() {
     if (!dragging || !canvasRef.current) return;
 
     const canvasRect = canvasRef.current.getBoundingClientRect();
-    const newX = e.clientX - canvasRect.left - dragging.offsetX;
-    const newY = e.clientY - canvasRect.top - dragging.offsetY;
+    const newX = Math.max(0, Math.round(e.clientX - canvasRect.left - dragging.offsetX + canvasRef.current.scrollLeft));
+    const newY = Math.max(0, Math.round(e.clientY - canvasRect.top - dragging.offsetY + canvasRef.current.scrollTop));
 
-    updateMutation.mutate({
-      id: dragging.id,
-      positionX: Math.max(0, Math.round(newX)),
-      positionY: Math.max(0, Math.round(newY)),
-    });
-  }, [dragging, updateMutation]);
+    setLocalPositions(prev => ({
+      ...prev,
+      [dragging.id]: { x: newX, y: newY },
+    }));
+  }, [dragging]);
 
   const handleMouseUp = useCallback(() => {
+    if (dragging && localPositions[dragging.id]) {
+      const pos = localPositions[dragging.id];
+      updateMutation.mutate({
+        id: dragging.id,
+        positionX: pos.x,
+        positionY: pos.y,
+      });
+      setLocalPositions(prev => {
+        const next = { ...prev };
+        delete next[dragging.id];
+        return next;
+      });
+    }
     setDragging(null);
-  }, []);
+  }, [dragging, localPositions, updateMutation]);
 
   const handleDoubleClick = (item: WhiteboardItem) => {
     if (item.itemType === "text") {
@@ -344,8 +359,8 @@ function Whiteboard() {
 
     const startX = e.clientX;
     const startY = e.clientY;
-    const startWidth = item.width;
-    const startHeight = item.height;
+    const startWidth = localSizes[id]?.width ?? item.width;
+    const startHeight = localSizes[id]?.height ?? item.height;
 
     const onMouseMove = (moveEvent: MouseEvent) => {
       const deltaX = moveEvent.clientX - startX;
@@ -357,12 +372,25 @@ function Whiteboard() {
       if (direction.includes("e")) newWidth = Math.max(100, startWidth + deltaX);
       if (direction.includes("s")) newHeight = Math.max(50, startHeight + deltaY);
 
-      updateMutation.mutate({ id, width: newWidth, height: newHeight });
+      setLocalSizes(prev => ({
+        ...prev,
+        [id]: { width: newWidth, height: newHeight },
+      }));
     };
 
     const onMouseUp = () => {
       document.removeEventListener("mousemove", onMouseMove);
       document.removeEventListener("mouseup", onMouseUp);
+      
+      setLocalSizes(prev => {
+        const size = prev[id];
+        if (size) {
+          updateMutation.mutate({ id, width: size.width, height: size.height });
+        }
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     };
 
     document.addEventListener("mousemove", onMouseMove);
@@ -449,17 +477,25 @@ function Whiteboard() {
             </div>
           )}
 
-          {items.map((item) => (
+          {items.map((item) => {
+            const localPos = localPositions[item.id];
+            const localSize = localSizes[item.id];
+            const displayX = localPos?.x ?? item.positionX;
+            const displayY = localPos?.y ?? item.positionY;
+            const displayWidth = localSize?.width ?? item.width;
+            const displayHeight = localSize?.height ?? item.height;
+            
+            return (
             <div
               key={item.id}
               data-whiteboard-item
               data-testid={`whiteboard-item-${item.id}`}
               className={`absolute cursor-move group ${selectedItem === item.id ? "ring-2 ring-primary" : ""}`}
               style={{
-                left: item.positionX,
-                top: item.positionY,
-                width: item.width,
-                height: item.height,
+                left: displayX,
+                top: displayY,
+                width: displayWidth,
+                height: displayHeight,
                 zIndex: item.zIndex,
               }}
               onMouseDown={(e) => handleMouseDown(e, item)}
@@ -531,7 +567,8 @@ function Whiteboard() {
                 </>
               )}
             </div>
-          ))}
+          );
+          })}
         </div>
       </div>
     </div>
