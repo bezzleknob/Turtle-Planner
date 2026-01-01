@@ -1,27 +1,26 @@
 import { 
-  type User, type InsertUser,
-  type LifeVision, type InsertLifeVision,
-  type Goal, type InsertGoal,
-  type Task, type InsertTask,
-  type Habit, type InsertHabit,
-  type HabitLog, type InsertHabitLog,
+  users, type User, type InsertUser,
+  lifeVisions, type LifeVision, type InsertLifeVision,
+  goals, type Goal, type InsertGoal,
+  tasks, type Task, type InsertTask,
+  habits, type Habit, type InsertHabit,
+  habitLogs, type HabitLog, type InsertHabitLog,
+  whiteboardItems, type WhiteboardItem, type InsertWhiteboardItem,
 } from "@shared/schema";
-import { randomUUID } from "crypto";
+import { db } from "./db";
+import { eq, asc } from "drizzle-orm";
 
 export interface IStorage {
-  // Users
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
 
-  // Life Visions
   getAllVisions(): Promise<LifeVision[]>;
   getVision(id: string): Promise<LifeVision | undefined>;
   createVision(vision: InsertLifeVision): Promise<LifeVision>;
   updateVision(id: string, vision: Partial<InsertLifeVision>): Promise<LifeVision | undefined>;
   deleteVision(id: string): Promise<boolean>;
 
-  // Goals
   getAllGoals(): Promise<Goal[]>;
   getGoal(id: string): Promise<Goal | undefined>;
   getGoalsByVision(visionId: string): Promise<Goal[]>;
@@ -29,7 +28,6 @@ export interface IStorage {
   updateGoal(id: string, goal: Partial<InsertGoal>): Promise<Goal | undefined>;
   deleteGoal(id: string): Promise<boolean>;
 
-  // Tasks
   getAllTasks(): Promise<Task[]>;
   getTask(id: string): Promise<Task | undefined>;
   getTasksByGoal(goalId: string): Promise<Task[]>;
@@ -37,212 +35,205 @@ export interface IStorage {
   updateTask(id: string, task: Partial<InsertTask>): Promise<Task | undefined>;
   deleteTask(id: string): Promise<boolean>;
 
-  // Habits
   getAllHabits(): Promise<Habit[]>;
   getHabit(id: string): Promise<Habit | undefined>;
   createHabit(habit: InsertHabit): Promise<Habit>;
   updateHabit(id: string, habit: Partial<InsertHabit>): Promise<Habit | undefined>;
   deleteHabit(id: string): Promise<boolean>;
 
-  // Habit Logs
   getAllHabitLogs(): Promise<HabitLog[]>;
   getHabitLogsByHabit(habitId: string): Promise<HabitLog[]>;
   getHabitLog(id: string): Promise<HabitLog | undefined>;
   createHabitLog(log: InsertHabitLog): Promise<HabitLog>;
   updateHabitLog(id: string, log: Partial<InsertHabitLog>): Promise<HabitLog | undefined>;
   deleteHabitLog(id: string): Promise<boolean>;
+
+  getAllWhiteboardItems(): Promise<WhiteboardItem[]>;
+  getWhiteboardItemsByVision(visionId: string | null): Promise<WhiteboardItem[]>;
+  getWhiteboardItem(id: string): Promise<WhiteboardItem | undefined>;
+  createWhiteboardItem(item: InsertWhiteboardItem): Promise<WhiteboardItem>;
+  updateWhiteboardItem(id: string, item: Partial<InsertWhiteboardItem>): Promise<WhiteboardItem | undefined>;
+  deleteWhiteboardItem(id: string): Promise<boolean>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-  private visions: Map<string, LifeVision>;
-  private goals: Map<string, Goal>;
-  private tasks: Map<string, Task>;
-  private habits: Map<string, Habit>;
-  private habitLogs: Map<string, HabitLog>;
-
-  constructor() {
-    this.users = new Map();
-    this.visions = new Map();
-    this.goals = new Map();
-    this.tasks = new Map();
-    this.habits = new Map();
-    this.habitLogs = new Map();
-  }
-
-  // Users
+export class DatabaseStorage implements IStorage {
   async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user || undefined;
   }
 
   async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user || undefined;
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
+    const [user] = await db.insert(users).values(insertUser).returning();
     return user;
   }
 
-  // Life Visions
   async getAllVisions(): Promise<LifeVision[]> {
-    return Array.from(this.visions.values()).sort((a, b) => a.displayOrder - b.displayOrder);
+    return db.select().from(lifeVisions).orderBy(asc(lifeVisions.displayOrder));
   }
 
   async getVision(id: string): Promise<LifeVision | undefined> {
-    return this.visions.get(id);
+    const [vision] = await db.select().from(lifeVisions).where(eq(lifeVisions.id, id));
+    return vision || undefined;
   }
 
   async createVision(insertVision: InsertLifeVision): Promise<LifeVision> {
-    const id = randomUUID();
-    const vision: LifeVision = { ...insertVision, id };
-    this.visions.set(id, vision);
+    const [vision] = await db.insert(lifeVisions).values(insertVision).returning();
     return vision;
   }
 
   async updateVision(id: string, updates: Partial<InsertLifeVision>): Promise<LifeVision | undefined> {
-    const vision = this.visions.get(id);
-    if (!vision) return undefined;
-    const updated = { ...vision, ...updates };
-    this.visions.set(id, updated);
-    return updated;
+    const [vision] = await db.update(lifeVisions).set(updates).where(eq(lifeVisions.id, id)).returning();
+    return vision || undefined;
   }
 
   async deleteVision(id: string): Promise<boolean> {
-    return this.visions.delete(id);
+    const result = await db.delete(lifeVisions).where(eq(lifeVisions.id, id));
+    return (result.rowCount ?? 0) > 0;
   }
 
-  // Goals
   async getAllGoals(): Promise<Goal[]> {
-    return Array.from(this.goals.values()).sort((a, b) => a.displayOrder - b.displayOrder);
+    return db.select().from(goals).orderBy(asc(goals.displayOrder));
   }
 
   async getGoal(id: string): Promise<Goal | undefined> {
-    return this.goals.get(id);
+    const [goal] = await db.select().from(goals).where(eq(goals.id, id));
+    return goal || undefined;
   }
 
   async getGoalsByVision(visionId: string): Promise<Goal[]> {
-    return Array.from(this.goals.values())
-      .filter(g => g.visionId === visionId)
-      .sort((a, b) => a.displayOrder - b.displayOrder);
+    return db.select().from(goals).where(eq(goals.visionId, visionId)).orderBy(asc(goals.displayOrder));
   }
 
   async createGoal(insertGoal: InsertGoal): Promise<Goal> {
-    const id = randomUUID();
-    const goal: Goal = { ...insertGoal, id };
-    this.goals.set(id, goal);
+    const [goal] = await db.insert(goals).values(insertGoal).returning();
     return goal;
   }
 
   async updateGoal(id: string, updates: Partial<InsertGoal>): Promise<Goal | undefined> {
-    const goal = this.goals.get(id);
-    if (!goal) return undefined;
-    const updated = { ...goal, ...updates };
-    this.goals.set(id, updated);
-    return updated;
+    const [goal] = await db.update(goals).set(updates).where(eq(goals.id, id)).returning();
+    return goal || undefined;
   }
 
   async deleteGoal(id: string): Promise<boolean> {
-    return this.goals.delete(id);
+    const result = await db.delete(goals).where(eq(goals.id, id));
+    return (result.rowCount ?? 0) > 0;
   }
 
-  // Tasks
   async getAllTasks(): Promise<Task[]> {
-    return Array.from(this.tasks.values()).sort((a, b) => a.displayOrder - b.displayOrder);
+    return db.select().from(tasks).orderBy(asc(tasks.displayOrder));
   }
 
   async getTask(id: string): Promise<Task | undefined> {
-    return this.tasks.get(id);
+    const [task] = await db.select().from(tasks).where(eq(tasks.id, id));
+    return task || undefined;
   }
 
   async getTasksByGoal(goalId: string): Promise<Task[]> {
-    return Array.from(this.tasks.values())
-      .filter(t => t.goalId === goalId)
-      .sort((a, b) => a.displayOrder - b.displayOrder);
+    return db.select().from(tasks).where(eq(tasks.goalId, goalId)).orderBy(asc(tasks.displayOrder));
   }
 
   async createTask(insertTask: InsertTask): Promise<Task> {
-    const id = randomUUID();
-    const task: Task = { ...insertTask, id };
-    this.tasks.set(id, task);
+    const [task] = await db.insert(tasks).values(insertTask).returning();
     return task;
   }
 
   async updateTask(id: string, updates: Partial<InsertTask>): Promise<Task | undefined> {
-    const task = this.tasks.get(id);
-    if (!task) return undefined;
-    const updated = { ...task, ...updates };
-    this.tasks.set(id, updated);
-    return updated;
+    const [task] = await db.update(tasks).set(updates).where(eq(tasks.id, id)).returning();
+    return task || undefined;
   }
 
   async deleteTask(id: string): Promise<boolean> {
-    return this.tasks.delete(id);
+    const result = await db.delete(tasks).where(eq(tasks.id, id));
+    return (result.rowCount ?? 0) > 0;
   }
 
-  // Habits
   async getAllHabits(): Promise<Habit[]> {
-    return Array.from(this.habits.values()).sort((a, b) => a.displayOrder - b.displayOrder);
+    return db.select().from(habits).orderBy(asc(habits.displayOrder));
   }
 
   async getHabit(id: string): Promise<Habit | undefined> {
-    return this.habits.get(id);
+    const [habit] = await db.select().from(habits).where(eq(habits.id, id));
+    return habit || undefined;
   }
 
   async createHabit(insertHabit: InsertHabit): Promise<Habit> {
-    const id = randomUUID();
-    const habit: Habit = { ...insertHabit, id };
-    this.habits.set(id, habit);
+    const [habit] = await db.insert(habits).values(insertHabit).returning();
     return habit;
   }
 
   async updateHabit(id: string, updates: Partial<InsertHabit>): Promise<Habit | undefined> {
-    const habit = this.habits.get(id);
-    if (!habit) return undefined;
-    const updated = { ...habit, ...updates };
-    this.habits.set(id, updated);
-    return updated;
+    const [habit] = await db.update(habits).set(updates).where(eq(habits.id, id)).returning();
+    return habit || undefined;
   }
 
   async deleteHabit(id: string): Promise<boolean> {
-    return this.habits.delete(id);
+    const result = await db.delete(habits).where(eq(habits.id, id));
+    return (result.rowCount ?? 0) > 0;
   }
 
-  // Habit Logs
   async getAllHabitLogs(): Promise<HabitLog[]> {
-    return Array.from(this.habitLogs.values());
+    return db.select().from(habitLogs);
   }
 
   async getHabitLogsByHabit(habitId: string): Promise<HabitLog[]> {
-    return Array.from(this.habitLogs.values()).filter(l => l.habitId === habitId);
+    return db.select().from(habitLogs).where(eq(habitLogs.habitId, habitId));
   }
 
   async getHabitLog(id: string): Promise<HabitLog | undefined> {
-    return this.habitLogs.get(id);
+    const [log] = await db.select().from(habitLogs).where(eq(habitLogs.id, id));
+    return log || undefined;
   }
 
   async createHabitLog(insertLog: InsertHabitLog): Promise<HabitLog> {
-    const id = randomUUID();
-    const log: HabitLog = { ...insertLog, id };
-    this.habitLogs.set(id, log);
+    const [log] = await db.insert(habitLogs).values(insertLog).returning();
     return log;
   }
 
   async updateHabitLog(id: string, updates: Partial<InsertHabitLog>): Promise<HabitLog | undefined> {
-    const log = this.habitLogs.get(id);
-    if (!log) return undefined;
-    const updated = { ...log, ...updates };
-    this.habitLogs.set(id, updated);
-    return updated;
+    const [log] = await db.update(habitLogs).set(updates).where(eq(habitLogs.id, id)).returning();
+    return log || undefined;
   }
 
   async deleteHabitLog(id: string): Promise<boolean> {
-    return this.habitLogs.delete(id);
+    const result = await db.delete(habitLogs).where(eq(habitLogs.id, id));
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async getAllWhiteboardItems(): Promise<WhiteboardItem[]> {
+    return db.select().from(whiteboardItems).orderBy(asc(whiteboardItems.zIndex));
+  }
+
+  async getWhiteboardItemsByVision(visionId: string | null): Promise<WhiteboardItem[]> {
+    if (visionId) {
+      return db.select().from(whiteboardItems).where(eq(whiteboardItems.visionId, visionId)).orderBy(asc(whiteboardItems.zIndex));
+    }
+    return db.select().from(whiteboardItems).orderBy(asc(whiteboardItems.zIndex));
+  }
+
+  async getWhiteboardItem(id: string): Promise<WhiteboardItem | undefined> {
+    const [item] = await db.select().from(whiteboardItems).where(eq(whiteboardItems.id, id));
+    return item || undefined;
+  }
+
+  async createWhiteboardItem(insertItem: InsertWhiteboardItem): Promise<WhiteboardItem> {
+    const [item] = await db.insert(whiteboardItems).values(insertItem).returning();
+    return item;
+  }
+
+  async updateWhiteboardItem(id: string, updates: Partial<InsertWhiteboardItem>): Promise<WhiteboardItem | undefined> {
+    const [item] = await db.update(whiteboardItems).set(updates).where(eq(whiteboardItems.id, id)).returning();
+    return item || undefined;
+  }
+
+  async deleteWhiteboardItem(id: string): Promise<boolean> {
+    const result = await db.delete(whiteboardItems).where(eq(whiteboardItems.id, id));
+    return (result.rowCount ?? 0) > 0;
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();

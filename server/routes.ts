@@ -7,7 +7,9 @@ import {
   insertTaskSchema,
   insertHabitSchema,
   insertHabitLogSchema,
+  insertWhiteboardItemSchema,
 } from "@shared/schema";
+import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -323,6 +325,69 @@ export async function registerRoutes(
       res.status(500).json({ error: "Failed to delete habit log" });
     }
   });
+
+  // ============ Whiteboard Items ============
+  app.get("/api/whiteboard-items", async (req, res) => {
+    try {
+      const visionId = req.query.visionId as string | undefined;
+      const items = await storage.getWhiteboardItemsByVision(visionId || null);
+      res.json(items);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch whiteboard items" });
+    }
+  });
+
+  app.get("/api/whiteboard-items/:id", async (req, res) => {
+    try {
+      const item = await storage.getWhiteboardItem(req.params.id);
+      if (!item) {
+        return res.status(404).json({ error: "Whiteboard item not found" });
+      }
+      res.json(item);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch whiteboard item" });
+    }
+  });
+
+  app.post("/api/whiteboard-items", async (req, res) => {
+    try {
+      const parsed = insertWhiteboardItemSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid whiteboard item data", details: parsed.error });
+      }
+      const item = await storage.createWhiteboardItem(parsed.data);
+      res.status(201).json(item);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create whiteboard item" });
+    }
+  });
+
+  app.patch("/api/whiteboard-items/:id", async (req, res) => {
+    try {
+      const item = await storage.updateWhiteboardItem(req.params.id, req.body);
+      if (!item) {
+        return res.status(404).json({ error: "Whiteboard item not found" });
+      }
+      res.json(item);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to update whiteboard item" });
+    }
+  });
+
+  app.delete("/api/whiteboard-items/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteWhiteboardItem(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: "Whiteboard item not found" });
+      }
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete whiteboard item" });
+    }
+  });
+
+  // Register object storage routes for file uploads
+  registerObjectStorageRoutes(app);
 
   return httpServer;
 }

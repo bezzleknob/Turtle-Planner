@@ -154,6 +154,33 @@ export const insertHabitLogSchema = createInsertSchema(habitLogs).omit({
 export type InsertHabitLog = z.infer<typeof insertHabitLogSchema>;
 export type HabitLog = typeof habitLogs.$inferSelect;
 
+// Whiteboard Items - for vision board canvas
+export type WhiteboardItemType = "image" | "text" | "pdf";
+
+export const whiteboardItems = pgTable("whiteboard_items", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  visionId: varchar("vision_id"),
+  itemType: text("item_type").notNull().default("image"),
+  content: text("content"),
+  objectPath: text("object_path"),
+  positionX: integer("position_x").notNull().default(100),
+  positionY: integer("position_y").notNull().default(100),
+  width: integer("width").notNull().default(200),
+  height: integer("height").notNull().default(200),
+  rotation: integer("rotation").notNull().default(0),
+  zIndex: integer("z_index").notNull().default(1),
+  colorHex: text("color_hex"),
+  fontSize: integer("font_size"),
+  displayOrder: integer("display_order").notNull().default(0),
+});
+
+export const insertWhiteboardItemSchema = createInsertSchema(whiteboardItems).omit({
+  id: true,
+});
+
+export type InsertWhiteboardItem = z.infer<typeof insertWhiteboardItemSchema>;
+export type WhiteboardItem = typeof whiteboardItems.$inferSelect;
+
 // Helper types for frontend
 export interface VisionWithGoals extends LifeVision {
   goals: GoalWithTasks[];
